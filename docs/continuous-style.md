@@ -75,7 +75,7 @@ ACL 논문과 arXiv에서 저자가 연결한 공식 구현 저장소를 확인�
 
 ### Poem Register 실험
 
-`configs/continuous_style/stylevector_poem.json`에 추출용 주제 30개와 별도의 비교 프롬프트 3개가 있습니다. Qwen3-8B가 각 주제에 대해 세 줄짜리 시를 쓰고, 그 시에 나온 장면을 길이가 비슷한 중립 산문으로 다시 씁니다. `dataset.jsonl`에는 `id`, `prompt`, `positive`, `negative`를 저장합니다. 레이어 17의 마지막 토큰 활성화를 추출할 때 두 응답에 같은 기본 `prompt`를 붙입니다. 기존 Smoke Test와 동일한 평균 차이와 steering hook을 사용합니다. [StyleVector 논문 §3.2–3.3](https://aclanthology.org/2025.acl-long.353.pdf)
+`configs/continuous_style/stylevector_poem.json`에 추출용 주제 50개와 별도의 비교 프롬프트 3개가 있습니다. Qwen3-8B가 각 주제에 대해 세 줄짜리 시를 쓰고, 그 시에 나온 장면을 길이가 비슷한 중립 산문으로 다시 씁니다. `dataset.jsonl`에는 `id`, `prompt`, `positive`, `negative`를 저장합니다. 레이어 17의 마지막 토큰 활성화를 추출할 때 두 응답에 같은 기본 `prompt`를 붙입니다. 추출 단계는 실행별 `metadata.json`에 기록된 쌍 수를 확인한 뒤 평균 차이를 계산합니다. [StyleVector 논문 §3.2–3.3](https://aclanthology.org/2025.acl-long.353.pdf)
 
 데이터 생성은 `seed=42`부터 주제별로 seed를 하나씩 늘리며 샘플링합니다. 비교 추론은 thinking을 끈 상태에서 greedy decoding, `seed=42`, 최대 새 토큰 128개를 사용합니다. 세 프롬프트 각각에 대해 `alpha=0.0`과 `alpha=1.0`을 적용합니다. [Qwen3-8B 모델 카드](https://huggingface.co/Qwen/Qwen3-8B#enable_thinkingfalse)
 
@@ -97,7 +97,7 @@ python -m lyra.continuous_style.text.poem_experiment compare --run-dir "$RUN_DIR
 
 | 파일 | 내용 |
 | --- | --- |
-| `$RUN_DIR/dataset.jsonl` | 모델이 생성한 대조 문장 30쌍 |
+| `$RUN_DIR/dataset.jsonl` | 모델이 생성한 대조 문장 50쌍 |
 | `$RUN_DIR/poem_vector.pt` | 레이어 17에서 추출한 CPU FP32 벡터 |
 | `$RUN_DIR/results.json` | 입력 3개의 Baseline 및 Steered 응답과 hook 통계 |
 | `$RUN_DIR/comparison.md` | 입력별 응답을 나란히 보여주는 표 |

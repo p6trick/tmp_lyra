@@ -16,7 +16,6 @@ from .stylevector import (
 
 
 LOGGER = logging.getLogger(__name__)
-PAIR_COUNT = 30
 TEST_COUNT = 3
 LAYER = 17
 SEED = 42
@@ -40,10 +39,10 @@ def read_prompts(config_path):
     if (
         not isinstance(dataset_prompts, list)
         or not isinstance(test_prompts, list)
-        or len(dataset_prompts) != PAIR_COUNT
+        or not dataset_prompts
         or len(test_prompts) != TEST_COUNT
     ):
-        raise ValueError(f"Provide {PAIR_COUNT} dataset prompts and {TEST_COUNT} held-out prompts.")
+        raise ValueError(f"Provide a nonempty list of dataset prompts and {TEST_COUNT} held-out prompts.")
     prompts = dataset_prompts + test_prompts
     if any(not isinstance(prompt, str) or not prompt.strip() for prompt in prompts):
         raise ValueError("All prompts must be nonempty strings.")
@@ -105,6 +104,7 @@ def generate_dataset(args, staging):
 
     config_path = args.config.expanduser().resolve()
     dataset_prompts, test_prompts = read_prompts(config_path)
+    pair_count = len(dataset_prompts)
     model_path = args.model_path.expanduser().resolve()
     if not model_path.is_dir():
         raise FileNotFoundError(f"Model snapshot directory does not exist: {model_path}")
@@ -120,7 +120,7 @@ def generate_dataset(args, staging):
     with torch.inference_mode(), (staging / "dataset.jsonl").open("w", encoding="utf-8") as dataset:
         for index, prompt in enumerate(dataset_prompts):
             pair_id = f"poem_{index + 1:03d}"
-            LOGGER.info("Generating %s (%d/%d)", pair_id, index + 1, PAIR_COUNT)
+            LOGGER.info("Generating %s (%d/%d)", pair_id, index + 1, pair_count)
             torch.manual_seed(SEED + index)
             pair = generate_pair(model, tokenizer, generation_config, pair_id, prompt)
             dataset.write(json.dumps(pair, ensure_ascii=False) + "\n")
@@ -139,7 +139,7 @@ def generate_dataset(args, staging):
         "transformers": transformers.__version__,
         "dataset_generation": {
             "config": str(config_path),
-            "pairs": PAIR_COUNT,
+            "pairs": pair_count,
             "base_seed": SEED,
             "seed_per_pair": "base_seed + zero_based_pair_index",
             "word_range": [MIN_PAIR_WORDS, MAX_PAIR_WORDS],
@@ -167,8 +167,9 @@ def extract_vector(run_dir, staging, metadata):
     import torch
 
     pairs = [json.loads(line) for line in (run_dir / "dataset.jsonl").read_text(encoding="utf-8").splitlines()]
-    if len(pairs) != PAIR_COUNT:
-        raise ValueError(f"Expected {PAIR_COUNT} pairs in dataset.jsonl, found {len(pairs)}.")
+    pair_count = metadata["dataset_generation"]["pairs"]
+    if len(pairs) != pair_count:
+        raise ValueError(f"Expected {pair_count} pairs in dataset.jsonl, found {len(pairs)}.")
     model, tokenizer = load_model_and_tokenizer(metadata["model"]["path"], metadata["model"]["device"])
     layer_index = metadata["extraction"]["layer"]
     LOGGER.info("Extracting layer %d activations from %d pairs", layer_index, len(pairs))
