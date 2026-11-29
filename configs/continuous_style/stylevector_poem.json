@@ -1,0 +1,39 @@
+{
+  "dataset_prompts": [
+    "Describe fresh loaves cooling on a rack in a bakery before dawn, with flour still on the worktable.",
+    "Describe a strip of afternoon sunlight moving down a sandstone canyon wall above a dry streambed.",
+    "Describe a potter drawing the rim of a wet clay bowl upward as the wheel turns.",
+    "Describe a vendor stacking oranges at an outdoor market while customers pass by.",
+    "Describe an observatory dome opening at twilight as the telescope turns toward a bright planet.",
+    "Describe a beach just after a storm, with seaweed on the sand and broken shells near the waterline.",
+    "Describe a snail crossing a garden path, leaving a wet trail between two dry stones.",
+    "Describe a glassblower turning a glowing glass vessel beside an open furnace.",
+    "Describe a combine crossing a wheat field at dusk, with dust rising behind it.",
+    "Describe an accordion player at a neighborhood dance while couples turn on a wooden floor.",
+    "Describe a small courtyard fountain with moss around its rim and water spilling into a shallow basin.",
+    "Describe a school playground at recess as children skip rope and a ball rolls against the fence.",
+    "Describe workers leaving a factory at the end of a shift while the next crew waits by the gate.",
+    "Describe a person picking apples from an orchard ladder and laying them in a basket.",
+    "Describe a whale surfacing offshore and then disappearing beneath a widening patch of ripples.",
+    "Describe a book conservator sewing loose pages into an old volume under a desk lamp.",
+    "Describe a fisher casting a line from a dock while morning light spreads across a lake.",
+    "Describe a flock of pigeons leaving a city rooftop as a rooftop door opens.",
+    "Describe a water mill turning beside a fast stream, with water dripping from its wooden paddles.",
+    "Describe a camper boiling water on a small stove while another person unfolds a camp chair.",
+    "Describe two salmon jumping upstream through a narrow channel between smooth rocks.",
+    "Describe a woodworker sanding the edge of a chair seat with a pile of fine dust below it.",
+    "Describe an ice cube melting on a kitchen counter and leaving a small puddle around its base.",
+    "Describe a basketball rolling across an empty gym after a game, with the overhead lights still on.",
+    "Describe a watchmaker lifting a tiny gear from a tray with tweezers beside an open watch.",
+    "Describe condensation on greenhouse windows and rows of young plants beneath them.",
+    "Describe a dark crust forming on a cooling lava field while a glow remains in the cracks.",
+    "Describe a person hanging a newly printed poster to dry, with ink smudges on their hands.",
+    "Describe a family folding dumplings around a kitchen table while someone counts the finished pieces.",
+    "Describe an outdoor chess game as one player reaches for a knight and the other watches the board."
+  ],
+  "test_prompts": [
+    "Describe a laundromat just before closing, with one dryer still turning and a single sock on the folding table.",
+    "Describe the backstage area of a puppet theater just before the curtain opens, with painted figures hanging from their strings.",
+    "Describe a snowplow clearing a remote airstrip at sunrise, with snow piling against the runway lights."
+  ]
+}

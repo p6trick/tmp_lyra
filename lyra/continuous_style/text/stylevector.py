@@ -35,6 +35,22 @@ def last_activation(model, tokenizer, layer, text, device):
     return activation
 
 
+def extract_style_vector(model, tokenizer, layer, pairs):
+    import torch
+
+    differences = []
+    for pair in pairs:
+        prefix = chat_prefix(tokenizer, pair["prompt"])
+        positive = last_activation(model, tokenizer, layer, prefix + pair["positive"], model.device)
+        negative = last_activation(model, tokenizer, layer, prefix + pair["negative"], model.device)
+        differences.append(positive - negative)
+    vector = torch.stack(differences).mean(dim=0)
+    norm = vector.norm().item()
+    if not math.isfinite(norm) or norm == 0:
+        raise RuntimeError(f"Style vector has invalid L2 norm {norm}.")
+    return vector, norm
+
+
 def generate_responses(model, layer, tokenizer, inputs, vector, alpha, max_new_tokens):
     from transformers import GenerationConfig
 
@@ -75,16 +91,14 @@ def generate_responses(model, layer, tokenizer, inputs, vector, alpha, max_new_t
     )
 
 
-def run(args, config, run_dir):
+def load_model_and_tokenizer(model_path, device):
     import torch
-    import transformers
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
-    device = torch.device(args.device)
+    device = torch.device(device)
     if device.type != "cuda" or not torch.cuda.is_available():
         raise RuntimeError("StyleVector requires a CUDA device with the matching PyTorch wheel.")
 
-    model_path = args.model_path.expanduser().resolve()
     LOGGER.info("Loading model and tokenizer from %s", model_path)
     tokenizer = AutoTokenizer.from_pretrained(model_path, local_files_only=True)
     model = AutoModelForCausalLM.from_pretrained(
@@ -96,6 +110,15 @@ def run(args, config, run_dir):
     ).eval().to(device)
     if model.config.model_type != "qwen3":
         raise ValueError("The local model must be a Qwen3 causal language model.")
+    return model, tokenizer
+
+
+def run(args, config, run_dir):
+    import torch
+    import transformers
+
+    model_path = args.model_path.expanduser().resolve()
+    model, tokenizer = load_model_and_tokenizer(model_path, args.device)
     layers = model.model.layers
     layer_index = config["layer"]
     if not 0 <= layer_index < len(layers):
@@ -103,23 +126,14 @@ def run(args, config, run_dir):
     layer = layers[layer_index]
 
     with torch.inference_mode():
-        differences = []
         LOGGER.info("Extracting %d contrastive pairs at layer %d", len(config["pairs"]), layer_index)
-        for pair in config["pairs"]:
-            prefix = chat_prefix(tokenizer, pair["prompt"])
-            positive = last_activation(model, tokenizer, layer, prefix + pair["positive"], device)
-            negative = last_activation(model, tokenizer, layer, prefix + pair["negative"], device)
-            differences.append(positive - negative)
-        vector = torch.stack(differences).mean(dim=0)
-        norm = vector.norm().item()
-        if not math.isfinite(norm) or norm == 0:
-            raise RuntimeError(f"Style vector has invalid L2 norm {norm}.")
+        vector, norm = extract_style_vector(model, tokenizer, layer, config["pairs"])
         torch.save(vector, run_dir / "style_vector.pt")
         LOGGER.info("Extracted style vector with L2 norm %.6f", norm)
 
         inputs = tokenizer(
             chat_prefix(tokenizer, config["prompt"]), add_special_tokens=False, return_tensors="pt"
-        ).to(device)
+        ).to(model.device)
         baseline, steered, stats = generate_responses(
             model, layer, tokenizer, inputs, vector, config["alpha"], config["max_new_tokens"]
         )
