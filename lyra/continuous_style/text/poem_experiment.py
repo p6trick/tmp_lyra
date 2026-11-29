@@ -51,10 +51,10 @@ def read_prompts(config_path):
     return dataset_prompts, test_prompts
 
 
-def generate_text(model, tokenizer, prompt, generation_config):
+def generate_text(model, tokenizer, prompt, generation_config, **generation_options):
     inputs = tokenizer(chat_prefix(tokenizer, prompt), add_special_tokens=False, return_tensors="pt")
     inputs = inputs.to(model.device)
-    output = model.generate(**inputs, generation_config=generation_config)
+    output = model.generate(**inputs, generation_config=generation_config, **generation_options)
     return tokenizer.decode(output[0, inputs.input_ids.shape[1]:], skip_special_tokens=True).strip()
 
 

@@ -35,14 +35,20 @@ def last_activation(model, tokenizer, layer, text, device):
     return activation
 
 
-def extract_style_vector(model, tokenizer, layer, pairs):
+def extract_style_vector(model, tokenizer, layer, pairs, *, negative_cache=None):
     import torch
 
     differences = []
     for pair in pairs:
         prefix = chat_prefix(tokenizer, pair["prompt"])
         positive = last_activation(model, tokenizer, layer, prefix + pair["positive"], model.device)
-        negative = last_activation(model, tokenizer, layer, prefix + pair["negative"], model.device)
+        key = (pair["prompt"], pair["negative"])
+        if negative_cache is not None and key in negative_cache:
+            negative = negative_cache[key]
+        else:
+            negative = last_activation(model, tokenizer, layer, prefix + pair["negative"], model.device)
+            if negative_cache is not None:
+                negative_cache[key] = negative
         differences.append(positive - negative)
     vector = torch.stack(differences).mean(dim=0)
     norm = vector.norm().item()
@@ -51,10 +57,10 @@ def extract_style_vector(model, tokenizer, layer, pairs):
     return vector, norm
 
 
-def generate_responses(model, layer, tokenizer, inputs, vector, alpha, max_new_tokens):
+def greedy_generation_config(model, tokenizer, max_new_tokens):
     from transformers import GenerationConfig
 
-    generation_config = GenerationConfig(
+    return GenerationConfig(
         do_sample=False,
         use_cache=True,
         max_new_tokens=max_new_tokens,
@@ -62,7 +68,14 @@ def generate_responses(model, layer, tokenizer, inputs, vector, alpha, max_new_t
         eos_token_id=model.generation_config.eos_token_id,
         pad_token_id=tokenizer.pad_token_id,
     )
-    prompt_length = inputs.input_ids.shape[1]
+
+
+def generate_greedy(model, inputs, generation_config):
+    # Transformers otherwise treats do_sample=False as a default and imports Qwen's sampling settings.
+    return model.generate(**inputs, generation_config=generation_config, use_model_defaults=False)
+
+
+def generate_steered(model, layer, inputs, vector, alpha, generation_config):
     stats = {"steered_decode_steps": 0, "first_decode_max_abs_change": None}
 
     def steer(_module, _inputs, output):
@@ -76,14 +89,20 @@ def generate_responses(model, layer, tokenizer, inputs, vector, alpha, max_new_t
         stats["steered_decode_steps"] += 1
         return updated
 
-    # Transformers otherwise treats do_sample=False as a default and imports Qwen's sampling settings.
-    LOGGER.info("Generating baseline with alpha=0 (greedy)")
-    baseline = model.generate(**inputs, generation_config=generation_config, use_model_defaults=False)
-    LOGGER.info("Generating steered response with alpha=%s (greedy)", alpha)
     prefill = True
     offset = (alpha * vector).to(device=model.device, dtype=model.dtype)
     with layer.register_forward_hook(steer):
-        steered = model.generate(**inputs, generation_config=generation_config, use_model_defaults=False)
+        steered = generate_greedy(model, inputs, generation_config)
+    return steered, stats
+
+
+def generate_responses(model, layer, tokenizer, inputs, vector, alpha, max_new_tokens):
+    generation_config = greedy_generation_config(model, tokenizer, max_new_tokens)
+    prompt_length = inputs.input_ids.shape[1]
+    LOGGER.info("Generating baseline with alpha=0 (greedy)")
+    baseline = generate_greedy(model, inputs, generation_config)
+    LOGGER.info("Generating steered response with alpha=%s (greedy)", alpha)
+    steered, stats = generate_steered(model, layer, inputs, vector, alpha, generation_config)
 
     return (
         tokenizer.decode(baseline[0, prompt_length:], skip_special_tokens=True).strip(),

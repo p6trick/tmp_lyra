@@ -103,6 +103,47 @@ python -m lyra.continuous_style.text.poem_experiment compare --run-dir "$RUN_DIR
 | `$RUN_DIR/comparison.md` | 입력별 응답을 나란히 보여주는 표 |
 | `$RUN_DIR/metadata.json` | 모델, 추출 레이어 및 벡터 L2 norm, alpha, seed와 생성 설정 |
 
+### 13개 Artistic Register 실험
+
+`lyra/experiment1/genres.json`의 13개 정의로 Register별 Positive 응답을 구성합니다. 기존 Poem 실행의 기본 프롬프트 50개와 중립 응답을 모든 Register에서 재사용하며, 기존 Poem Positive는 원문을 사용합니다. Qwen3-8B는 다른 12개 Register의 Positive 600개를 생성합니다. 생성용 Register 지시는 Positive를 만들 때 사용합니다. 추출에는 두 응답에 동일한 기본 프롬프트를 붙여 레이어 17의 마지막 토큰 평균 차이를 계산합니다. [StyleVector 논문 §3.2–3.3](https://aclanthology.org/2025.acl-long.353.pdf)
+
+Poem 벡터는 모델 ID·경로·dtype, 소스 쌍, 레이어, 추출 방식과 텐서 형태·norm을 확인한 뒤 재사용합니다. 조건이 다르거나 벡터를 읽을 수 없으면 Poem 쌍에서 재추출하고 사유를 `metadata.json`에 기록합니다. 기존 Poem 데이터의 세 줄 형식도 메타데이터에 기록합니다.
+
+비교는 Poem 실험의 held-out 입력 3개, 레이어 17, greedy decoding, thinking 비활성화, seed `42`, 최대 새 토큰 `256`을 사용합니다. `alpha=0.0` Baseline을 입력당 한 번 생성하고, 각 Register에서 `alpha=0.5`와 `alpha=1.0` 응답을 생성합니다. EOS 없이 256토큰 한도에 도달한 응답은 비교 표에 표시됩니다.
+
+DGX에서 `POEM_RUN`을 기존 50쌍 Poem 실행 폴더로 지정합니다. 아래 예시는 앞서 사용한 greedy 비교 실행을 가리킵니다. `run`은 모델 한 번 로딩으로 세 단계를 순서대로 실행합니다.
+
+```bash
+cd /ds2home/aislab/Six/Lyra
+conda activate lyra-text
+MODEL_PATH=/ds2home/aislab/Six/lyra-assets/Qwen3-8B
+POEM_RUN=runs/continuous_style/stylevector/poem_experiment/20261129T071618Z-greedy-qd8eFhzC
+ALL_RUNS=runs/continuous_style/stylevector/all_registers
+mkdir -p "$ALL_RUNS"
+RUN_DIR=$(mktemp -d "$ALL_RUNS/$(date -u +%Y%m%dT%H%M%SZ)-XXXXXXXX")
+printf 'Run directory %s\n' "$RUN_DIR"
+
+python -m lyra.continuous_style.text.register_experiment run \
+  --poem-run "$POEM_RUN" --model-path "$MODEL_PATH" --run-dir "$RUN_DIR"
+```
+
+실행을 이어가려면 중단된 실행의 `RUN_DIR`로 같은 `run` 명령을 다시 사용합니다. 필요한 단계만 실행할 때는 다음 명령을 사용합니다. 저장된 샘플, 벡터, 응답부터 확인하고 누락된 작업을 진행합니다.
+
+```bash
+python -m lyra.continuous_style.text.register_experiment generate \
+  --poem-run "$POEM_RUN" --model-path "$MODEL_PATH" --run-dir "$RUN_DIR"
+python -m lyra.continuous_style.text.register_experiment extract --run-dir "$RUN_DIR"
+python -m lyra.continuous_style.text.register_experiment compare --run-dir "$RUN_DIR"
+```
+
+| 파일 | 내용 |
+| --- | --- |
+| `$RUN_DIR/datasets/<register>.jsonl` | Register별 대조 쌍 50개와 공통 `seed_id` |
+| `$RUN_DIR/vectors/<register>.pt` | Register별 CPU FP32 벡터 |
+| `$RUN_DIR/results.json` | 공통 Baseline 3개, Steered 응답 78개, 토큰 수 및 잘림 정보 |
+| `$RUN_DIR/metadata.json` | 실험 설정, 벡터별 L2 norm 및 Poem 벡터 재사용 여부 |
+| `$RUN_DIR/comparison.md` | Register별 3개 입력과 세 Alpha의 응답을 보여주는 표 |
+
 ## Image · EmoStyle
 
 공식 소스를 지정한 리비전으로 가져온 다음 경로 패치를 적용합니다. 패치는 FLUX, VAE, USO projector, SigLIP의 로컬 경로를 환경 변수로 읽게 합니다. CLIP과 T5를 구분할 때는 체크포인트 디렉터리의 마지막 이름만 사용하도록 수정합니다. 래퍼가 환경 변수를 전달하고 공식 `inference_emostyle.py`를 호출합니다. [고정한 EmoStyle 소스](https://github.com/JingyuanYY/EmoStyle/tree/00cfe4cf9d329121ac88cbe6d5622723846d0919)
