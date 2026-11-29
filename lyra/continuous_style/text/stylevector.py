@@ -76,13 +76,14 @@ def generate_responses(model, layer, tokenizer, inputs, vector, alpha, max_new_t
         stats["steered_decode_steps"] += 1
         return updated
 
-    LOGGER.info("Generating baseline with alpha=0")
-    baseline = model.generate(**inputs, generation_config=generation_config)
-    LOGGER.info("Generating steered response with alpha=%s", alpha)
+    # Transformers otherwise treats do_sample=False as a default and imports Qwen's sampling settings.
+    LOGGER.info("Generating baseline with alpha=0 (greedy)")
+    baseline = model.generate(**inputs, generation_config=generation_config, use_model_defaults=False)
+    LOGGER.info("Generating steered response with alpha=%s (greedy)", alpha)
     prefill = True
     offset = (alpha * vector).to(device=model.device, dtype=model.dtype)
     with layer.register_forward_hook(steer):
-        steered = model.generate(**inputs, generation_config=generation_config)
+        steered = model.generate(**inputs, generation_config=generation_config, use_model_defaults=False)
 
     return (
         tokenizer.decode(baseline[0, prompt_length:], skip_special_tokens=True).strip(),
