@@ -1,0 +1,7 @@
+# Install PyTorch separately from the official wheel index for the target driver.
+transformers>=4.57,<5
+accelerate>=1.1,<2
+datasets>=3,<5
+safetensors>=0.4.3,<1
+openai>=2,<3
+matplotlib>=3.8,<4
