@@ -8,6 +8,7 @@ from shutil import copyfile
 from lyra.stylevector_io import Responses, atomic_path, canonical, digest, read_json, run_lock
 from lyra.stylevector_sweep_eval import evaluate_split, frozen_selection, select
 from lyra.stylevector_sweep_gpu import construct_vectors, extract_activations, generate_split, verify_vectors
+from lyra.stylevector_pilot import pilot_report, prepare_pilot, reuse_generated_outputs
 from lyra.stylevector_sweep_plan import (
     DATASET, RUN_ROOT, SPLITS, freeze, load_prompts, make_jobs, make_prompts, setup, sha256_file,
 )
@@ -19,6 +20,7 @@ def add_parser(stages):
     sweep.add_argument("--dataset", type=Path, default=DATASET, help="The read-only, completed 1,300-pair all.jsonl")
     sweep.add_argument("--model", default="Qwen/Qwen3-8B", help="Cached model ID or local model directory")
     sweep.add_argument("--revision", default="main", help="Cached Hugging Face model revision")
+    sweep.add_argument("--pilot-from", metavar="RUN_ID", help="Run the four-register pilot with this run's Validation prompt")
     substages = sweep.add_subparsers(dest="sweep_stage", required=True)
     substages.add_parser("prompts", help="Generate and freeze distinct Validation and Test prompts with Luna")
     reuse = substages.add_parser("reuse", help="Copy frozen prompts and vectors into a new generation-only run")
@@ -96,8 +98,12 @@ def reuse_generation_inputs(run, source, config):
 
 def dispatch(run, args, config, rows, subset, attrs):
     stage = args.sweep_stage
+    pilot_source = RUN_ROOT / config["pilot_source"] if config["mode"] == "pilot" else None
     if stage == "prompts":
-        with_api(run, args, lambda api: make_prompts(run, api, config, rows))
+        if pilot_source is not None:
+            prepare_pilot(run, pilot_source, config)
+        else:
+            with_api(run, args, lambda api: make_prompts(run, api, config, rows))
     elif stage == "reuse":
         reuse_generation_inputs(run, RUN_ROOT / args.from_run, config)
     elif stage == "activations":
@@ -107,7 +113,10 @@ def dispatch(run, args, config, rows, subset, attrs):
     elif stage == "select":
         select(run, config)
     elif stage == "report":
-        generate_report(run, config)
+        if pilot_source is not None:
+            pilot_report(run, config)
+        else:
+            generate_report(run, config)
     else:
         split = "test" if stage.startswith("test-") else "validation"
         selected = frozen_selection(run, config) if split == "test" else None
@@ -116,12 +125,24 @@ def dispatch(run, args, config, rows, subset, attrs):
         selection_hash = digest(selected) if selected is not None else None
         if stage.endswith("-generate"):
             print(f"{split}: {len(jobs)} unique output jobs (including {len(prompts)} shared baselines)", flush=True)
+            if pilot_source is not None:
+                reuse_generated_outputs(run, pilot_source, config, jobs)
             generate_split(run, split, config, jobs, args, selection_hash)
         else:
-            with_api(run, args, lambda api: evaluate_split(run, split, config, attrs, jobs, api, selection_hash))
+            def evaluate(api):
+                if pilot_source is not None:
+                    api.import_cache(pilot_source)
+                evaluate_split(run, split, config, attrs, jobs, api, selection_hash)
+
+            with_api(run, args, evaluate)
 
 
 def run_stage(args):
+    if args.pilot_from:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", args.pilot_from) or args.pilot_from == args.run_id:
+            raise ValueError("--pilot-from must name a different sweep run using a simple run ID.")
+        if args.smoke or args.sweep_stage in {"reuse", "select", "test-generate", "test-evaluate"}:
+            raise ValueError("Pilot mode uses its fixed four-register Validation grid only.")
     if args.sweep_stage == "reuse":
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", args.from_run) or args.from_run == args.run_id:
             raise ValueError("--from-run must name a different run using a simple run ID.")

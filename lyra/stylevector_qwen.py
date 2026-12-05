@@ -1,6 +1,7 @@
 """Reference Qwen3-8B backend. The historical Lyra backend was not in this checkout."""
 
 from pathlib import Path
+from statistics import fmean
 
 from lyra.stylevector_data import REGISTER_NAMES, legacy_prompts, normalized
 from lyra.stylevector_io import atomic_path, digest, read_json, read_jsonl, write_json, write_text
@@ -10,6 +11,10 @@ LAYER = 17
 ALPHAS = (0.0, 0.5, 1.0)
 MAX_NEW_TOKENS = 1024
 TOKEN_POSITIONS = ("last-response", "mean-response", "assistant-end")
+
+
+def norm_summary(values):
+    return {"count": len(values), "min": min(values), "mean": fmean(values), "max": max(values)} if values else None
 
 
 def selected_pairs(run, target):
@@ -140,12 +145,15 @@ class QwenReference:
             raise RuntimeError("Not all requested decoder-block hooks fired.")
         return {layer: captured[layer].cpu() for layer in layers}
 
-    def generate(self, prompt, vector=None, alpha=0.0, *, layer=LAYER, max_new_tokens=MAX_NEW_TOKENS, trace=None):
+    def generate(self, prompt, vector=None, alpha=0.0, *, layer=LAYER, max_new_tokens=MAX_NEW_TOKENS, trace=None,
+                 measure_norms=False):
         ids = self.prompt_ids(prompt)
         if len(ids) + max_new_tokens > self.model.config.max_position_embeddings:
             raise ValueError("Prompt plus generation budget exceeds Qwen context length.")
         input_ids = self.inputs(ids)
         hook = None
+        before = []
+        applied_norm = None
         if alpha:
             if vector is None:
                 raise ValueError("A nonzero alpha requires a style vector.")
@@ -155,7 +163,7 @@ class QwenReference:
             delta = vector * alpha
 
             def steer(_module, _inputs, output):
-                nonlocal is_prefill, delta
+                nonlocal is_prefill, delta, applied_norm
                 if is_prefill:
                     is_prefill = False
                     if trace is not None:
@@ -163,6 +171,11 @@ class QwenReference:
                     return output
                 hidden = self.hidden(output)
                 delta = delta.to(device=hidden.device, dtype=hidden.dtype)
+                if measure_norms:
+                    # Keep scalars on device until generation finishes; no per-token CPU sync.
+                    before.append(self.torch.linalg.vector_norm(hidden.float(), dim=-1).flatten())
+                    if applied_norm is None:
+                        applied_norm = self.torch.linalg.vector_norm(delta.float())
                 shifted = hidden + delta
                 if trace is not None:
                     trace["decode_calls"] += 1
@@ -181,9 +194,22 @@ class QwenReference:
         new_ids = result[0, len(ids):].tolist()
         eos = bool(new_ids and new_ids[-1] in self.eos_ids)
         truncated = len(new_ids) == max_new_tokens and not eos
-        return {"text": self.tokenizer.decode(new_ids, skip_special_tokens=True, clean_up_tokenization_spaces=False),
-                "token_count": len(new_ids), "truncated": truncated,
-                "finish_reason": "eos" if eos else "length" if truncated else "other"}
+        result = {"text": self.tokenizer.decode(new_ids, skip_special_tokens=True, clean_up_tokenization_spaces=False),
+                  "token_count": len(new_ids), "truncated": truncated,
+                  "finish_reason": "eos" if eos else "length" if truncated else "other"}
+        if measure_norms:
+            activation_values = self.torch.cat(before).tolist() if before else []
+            applied = applied_norm.item() if applied_norm is not None else None
+            ratios = [applied / value for value in activation_values if value > 0] if applied is not None else []
+            vector_norm = self.torch.linalg.vector_norm(vector.float()).item() if vector is not None else None
+            result["intervention_norms"] = {
+                "vector_l2": vector_norm,
+                "scaled_vector_l2": abs(alpha) * vector_norm if vector_norm is not None else None,
+                "applied_vector_l2": applied,
+                "pre_activation_l2": norm_summary(activation_values), "delta_over_activation": norm_summary(ratios),
+                "pre_activation_l2_by_decode_token": activation_values,
+            }
+        return result
 
 
 def extract(run, args):

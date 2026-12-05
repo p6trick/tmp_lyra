@@ -8,14 +8,24 @@ from types import SimpleNamespace
 
 from lyra.stylevector_data import REGISTER_NAMES
 from lyra.stylevector_io import digest, read_json, write_json
+from lyra.stylevector_pilot import extraction_matches
 from lyra.stylevector_qwen import QwenReference
 from lyra.stylevector_sweep import reuse_generation_inputs
 from lyra.stylevector_sweep_eval import SCORE_FIELDS, score_id, select_settings
 from lyra.stylevector_sweep_gpu import vector_path, verify_vectors
-from lyra.stylevector_sweep_plan import ALPHAS, LAYERS, make_jobs, sha256_file
+from lyra.stylevector_sweep_plan import ALPHAS, LAYERS, PILOT_ALPHAS, PILOT_REGISTERS, make_jobs, sha256_file
 
 
 class SweepPlanningTests(unittest.TestCase):
+    def test_pilot_has_61_jobs_and_extraction_size_is_part_of_reuse(self):
+        pilot = {"registers": PILOT_REGISTERS, "layers": LAYERS, "alphas": PILOT_ALPHAS,
+                 "source": {"sha256": "fixture"}, "pairs_per_register": 100, "model": {}, "extraction": {}}
+        jobs = make_jobs(pilot, [{"id": "validation_01", "prompt": "Fixture"}])
+        self.assertEqual(len(jobs), 61)
+        self.assertEqual(sum(len(PILOT_REGISTERS) if not job["alpha"] else 1 for job in jobs), 64)
+        self.assertFalse(extraction_matches({**pilot, "pairs_per_register": 2}, pilot))
+        self.assertTrue(extraction_matches(pilot, pilot))
+
     def test_validation_generation_and_baseline_scoring_counts(self):
         config = {"registers": list(REGISTER_NAMES), "layers": LAYERS, "alphas": ALPHAS}
         prompts = [{"id": f"validation_{i}", "prompt": f"Creative prompt {i}"} for i in range(10)]
@@ -132,10 +142,15 @@ class DecoderHookTests(unittest.TestCase):
         self.assertEqual({layer: tensor.item() for layer, tensor in vectors.items()},
                          {layer: 6 + sum(range(1, layer + 2)) for layer in LAYERS})
         trace = {"prefill_calls": 0, "decode_calls": 0}
-        record = model.generate("prompt", torch.tensor([4.0]), 0.5, layer=35, max_new_tokens=3, trace=trace)
+        record = model.generate("prompt", torch.tensor([4.0]), 0.5, layer=35, max_new_tokens=3, trace=trace,
+                                measure_norms=True)
         self.assertEqual(trace, {"prefill_calls": 1, "decode_calls": 2})
         self.assertEqual(decoder.forwards[1][0, -1].item(), 2 + 666)
         self.assertEqual(decoder.forwards[2][0, -1].item(), 5 + 666 + 2)
+        norms = record["intervention_norms"]
+        self.assertEqual((norms["vector_l2"], norms["scaled_vector_l2"], norms["applied_vector_l2"]), (4, 2, 2))
+        self.assertEqual(norms["pre_activation_l2_by_decode_token"], [671, 672])
+        self.assertAlmostEqual(norms["delta_over_activation"]["mean"], (2 / 671 + 2 / 672) / 2)
         self.assertFalse(record["truncated"])  # EOS at the budget boundary.
         self.assertTrue(all(not block._forward_hooks for block in decoder.layers))
 

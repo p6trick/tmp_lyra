@@ -51,20 +51,27 @@ def plots(directory, config, selection):
         fig.colorbar(image, ax=axes, label="Mean score (1–10)")
         save_figure(fig, directory / "heatmaps" / f"{register}.png", plt)
 
-        individual = selection["register_specific"][register]["layer"]
-        shared = selection["shared"]["layer"]
+        if config["mode"] == "pilot":
+            series = [(layer, f"L{layer}", "o-") for layer in layers]
+        else:
+            individual = selection["register_specific"][register]["layer"]
+            shared = selection["shared"]["layer"]
+            series = [(individual, f"Individual · L{individual}", "o-")]
+            if shared != individual:
+                series.append((shared, f"Shared · L{shared}", "s--"))
         fig, axes = plt.subplots(2, 2, figsize=(10, 7), layout="constrained")
         fig.suptitle(f"{REGISTER_NAMES[register]} · Validation alpha sensitivity")
         for axis, field in zip(axes.flat, FIELDS):
-            axis.plot(alphas, grid[field][layers.index(individual)], "o-", label=f"Individual · L{individual}")
-            if shared != individual:
-                axis.plot(alphas, grid[field][layers.index(shared)], "s--", label=f"Shared · L{shared}")
+            for layer, label, style in series:
+                axis.plot(alphas, grid[field][layers.index(layer)], style, label=label)
             axis.set(title=LABELS[field], xlabel="Alpha (0 = baseline)", ylabel="Mean score", ylim=(1, 10))
             axis.set_xticks(alphas)
             axis.grid(alpha=0.25)
         axes.flat[0].legend()
         save_figure(fig, directory / "alpha_sensitivity" / f"{register}.png", plt)
 
+    if config["mode"] == "pilot":
+        return
     fig, axes = plt.subplots(2, 2, figsize=(10, 7), layout="constrained")
     fig.suptitle("Shared Layer comparison · Validation register macro-mean at each register's best alpha")
     for axis, field in zip(axes.flat, FIELDS):

@@ -33,6 +33,13 @@ def activation_path(run, register, index):
     return run / "activations" / register / f"{index:03d}.safetensors"
 
 
+def extraction_subset(run, config, subset):
+    reused = read_json(run / "pilot_inputs.json")["reused_vector_sha256"] if config["mode"] == "pilot" else {}
+    fresh = {register: rows for register, rows in subset.items()
+             if vector_path(run, register, config["layers"][0]).name not in reused}
+    return fresh, reused
+
+
 def activation_plan(run, config, subset):
     plan = {
         "layers": config["layers"], "config_sha256": digest(config),
@@ -45,6 +52,7 @@ def activation_plan(run, config, subset):
 def extract_activations(run, config, subset, args):
     from safetensors.torch import save_file
 
+    subset, _ = extraction_subset(run, config, subset)
     activation_plan(run, config, subset)
     layers = config["layers"]
     jobs = [(activation_path(run, name, index), row)
@@ -74,6 +82,7 @@ def construct_vectors(run, config, subset):
     from safetensors import safe_open
     from safetensors.numpy import save_file
 
+    subset, reused = extraction_subset(run, config, subset)
     plan = activation_plan(run, config, subset)
     layers = config["layers"]
     if read_json(run / "activations" / "complete.json")["pairs"] != sum(len(rows) for rows in subset.values()):
@@ -83,7 +92,9 @@ def construct_vectors(run, config, subset):
     if manifest.exists():
         verify_vectors(run, config)
         return
-    checksums = {}
+    checksums = dict(reused)
+    if any(sha256_file(run / "vectors" / name) != checksum for name, checksum in checksums.items()):
+        raise ValueError("Reused pilot vectors changed after the inputs were prepared.")
     for register, ids in plan["sample_ids"].items():
         samples = []
         for index, expected in enumerate(ids):
@@ -158,9 +169,10 @@ def generate_worker(run, split, jobs, config, expected, gpu, shard, position):
         key = (job["register"], job["layer"])
         if job["alpha"] and key not in vectors:
             vectors[key] = load_file(str(vector_path(run, *key)))["style_vector"]
-        trace = {"prefill_calls": 0, "decode_calls": 0} if config["mode"] == "smoke" else None
+        trace = {"prefill_calls": 0, "decode_calls": 0} if config["mode"] in ("smoke", "pilot") else None
         result = backend.generate(job["prompt"], vectors.get(key), job["alpha"], layer=job["layer"],
-                                  max_new_tokens=config["generation"]["max_new_tokens"], trace=trace)
+                                  max_new_tokens=config["generation"]["max_new_tokens"], trace=trace,
+                                  measure_norms=config["mode"] == "pilot")
         if trace is not None:
             expected_trace = {"prefill_calls": int(bool(job["alpha"])),
                               "decode_calls": max(0, result["token_count"] - 1) if job["alpha"] else 0}

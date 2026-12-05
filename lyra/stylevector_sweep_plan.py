@@ -9,6 +9,8 @@ from lyra.stylevector_io import digest, read_json, read_jsonl, write_json
 
 LAYERS = (12, 17, 23, 29, 35)
 ALPHAS = (0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5)
+PILOT_REGISTERS = ("story", "poem", "rap", "movie_script")
+PILOT_ALPHAS = (0.0, 0.5, 1.0, 1.5)
 DATASET = Path("runs/continuous_style/stylevector/attribute_guided/ag-full-100/datasets/all.jsonl")
 RUN_ROOT = Path("runs/continuous_style/stylevector/layer_alpha")
 SPLITS = ("validation", "test")
@@ -33,6 +35,7 @@ def freeze(path, value):
 
 
 def setup(run, args):
+    pilot_source = getattr(args, "pilot_from", None)
     dataset = args.dataset.resolve()
     checksum = sha256_file(dataset)
     rows = read_jsonl(dataset)
@@ -68,13 +71,14 @@ def setup(run, args):
     if budget is None:
         budget = read_json(config_path)["generation"]["max_new_tokens"] if config_path.exists() else (64 if args.smoke else 1024)
     config = {
-        "version": "layer-alpha-v1", "mode": "smoke" if args.smoke else "full",
+        "version": "layer-alpha-v1", "mode": "pilot" if pilot_source else "smoke" if args.smoke else "full",
         "source": {"path": str(dataset), "sha256": checksum, "pairs": len(rows)},
-        "registers": ["story", "poem"] if args.smoke else list(REGISTER_NAMES),
+        "registers": list(PILOT_REGISTERS) if pilot_source else ["story", "poem"] if args.smoke else list(REGISTER_NAMES),
         "pairs_per_register": 2 if args.smoke else 100, "prompt_counts": {
-            "validation": 1 if args.smoke else 10, "test": 1 if args.smoke else 20,
+            "validation": 1 if args.smoke or pilot_source else 10,
+            "test": 0 if pilot_source else 1 if args.smoke else 20,
         },
-        "layers": list(LAYERS), "alphas": [0.0, 0.5] if args.smoke else list(ALPHAS),
+        "layers": list(LAYERS), "alphas": list(PILOT_ALPHAS) if pilot_source else [0.0, 0.5] if args.smoke else list(ALPHAS),
         "api_model": args.api_model, "seed": args.seed, "genre_attributes_sha256": digest(attrs),
         "model": {"name": args.model, "revision": args.revision, "precision": "bfloat16"},
         "extraction": {"token_position": "last-response", "block_index_base": 0,
@@ -89,6 +93,9 @@ def setup(run, args):
         "stylevector_source": "https://aclanthology.org/2025.acl-long.353/",
         "selection": {"dataset": "validation", "eligible_alphas": "nonzero", "tie_break": "smaller layer then smaller alpha"},
     }
+    if pilot_source:
+        config["pilot_source"] = pilot_source
+        config["selection"] = None
     freeze(config_path, config)
     freeze(run / "genre_attributes.json", attrs)
     subset = {register: groups[register][:config["pairs_per_register"]] for register in config["registers"]}

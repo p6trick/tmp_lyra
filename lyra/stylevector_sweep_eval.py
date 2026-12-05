@@ -104,20 +104,30 @@ def delta(value, baseline):
     return {field: value[field] - baseline[field] for field in FIELDS}
 
 
-def select_settings(config, validation_prompts, scores):
+def validation_grid(config, validation_prompts, scores):
     nonzero = [alpha for alpha in config["alphas"] if alpha]
     regs = config["registers"]
     baselines = {register: summarize(scores, validation_prompts, register, BASELINE) for register in regs}
-    grid, best_by_layer = [], {}
+    grid = []
     for register in regs:
         for layer in config["layers"]:
-            candidates = []
             for alpha in nonzero:
                 treatment = condition(register, layer, alpha)
                 means = summarize(scores, validation_prompts, register, treatment)
-                candidates.append({**treatment, "means": means, "delta_from_baseline": delta(means, baselines[register])})
-            grid.extend(candidates)
-            best_by_layer[register, layer] = min(candidates, key=lambda row: (-row["means"]["total_points"], row["alpha"]))
+                grid.append({**treatment, "means": means, "delta_from_baseline": delta(means, baselines[register])})
+    return baselines, grid
+
+
+def select_settings(config, validation_prompts, scores):
+    regs = config["registers"]
+    baselines, grid = validation_grid(config, validation_prompts, scores)
+    best_by_layer = {}
+    for row in grid:
+        key = row["register"], row["layer"]
+        rank = (-row["means"]["total_points"], row["alpha"])
+        previous = best_by_layer.get(key)
+        if previous is None or rank < (-previous["means"]["total_points"], previous["alpha"]):
+            best_by_layer[key] = row
 
     def macro(chosen):
         return {field: fmean(row["means"][field] for row in chosen) for field in FIELDS}
